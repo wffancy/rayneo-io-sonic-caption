@@ -3,4 +3,9 @@ build/
 .rapp/
 .DS_Store
 scripts/.bridge-*.pem
+android-bridge/local.properties
+android-bridge/.gradle/
+android-bridge/.idea/
+android-bridge/**/build/
+
 

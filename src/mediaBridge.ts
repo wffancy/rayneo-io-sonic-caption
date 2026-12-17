@@ -18,6 +18,30 @@ export const ACTION_LABELS: Record<MediaAction, string> = {
   previous: '上一首',
 }
 
+export interface ParsedBridgePairing {
+  wsUrl: string
+  certificateSha256: string
+}
+
+/**
+ * Parses pairing string copied from Sonic Bridge Android app:
+ *   sonic-bridge://wss://<host>:<port>/media#<64-char-lowercase-hex-sha256>
+ */
+export function parseBridgePairing(raw: string | null | undefined): ParsedBridgePairing | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  const prefix = 'sonic-bridge://'
+  if (!trimmed.startsWith(prefix)) return null
+  const rest = trimmed.slice(prefix.length)
+  const hashIdx = rest.lastIndexOf('#')
+  if (hashIdx <= 0) return null
+  const wsUrl = rest.slice(0, hashIdx).trim()
+  const fp = rest.slice(hashIdx + 1).trim().toLowerCase()
+  if (!wsUrl.startsWith('wss://')) return null
+  if (!/^[0-9a-f]{64}$/.test(fp)) return null
+  return { wsUrl, certificateSha256: fp }
+}
+
 export interface MediaBridgeCallbacks {
   onStatus?: (status: NowPlayingStatus) => void
   onConnectionChange?: (state: BridgeConnectionState, detail?: string) => void
@@ -194,13 +218,35 @@ export class PhoneMediaBridge {
       const parsed = JSON.parse(raw) as Record<string, unknown>
       const title = typeof parsed.title === 'string' ? parsed.title.trim() : undefined
       const artist = typeof parsed.artist === 'string' ? parsed.artist.trim() : undefined
+      const lyric = typeof parsed.lyric === 'string' ? parsed.lyric.trim() : undefined
+      const nextLyric = typeof parsed.nextLyric === 'string' ? parsed.nextLyric.trim() : undefined
       const caption = typeof parsed.caption === 'string' ? parsed.caption.trim() : undefined
       const playing = typeof parsed.playing === 'boolean' ? parsed.playing : undefined
       const coverBase64 = typeof parsed.coverBase64 === 'string' ? parsed.coverBase64.trim() : undefined
       const coverSvg = typeof parsed.coverSvg === 'string' ? parsed.coverSvg.trim() : undefined
       const coverUrl = typeof parsed.coverUrl === 'string' ? parsed.coverUrl.trim() : undefined
-      if (title || artist || caption || playing !== undefined || coverBase64 || coverSvg || coverUrl) {
-        this.callbacks.onStatus?.({ title, artist, caption, playing, coverBase64, coverSvg, coverUrl })
+      if (
+        title !== undefined ||
+        artist !== undefined ||
+        lyric !== undefined ||
+        nextLyric !== undefined ||
+        caption !== undefined ||
+        playing !== undefined ||
+        coverBase64 ||
+        coverSvg ||
+        coverUrl
+      ) {
+        this.callbacks.onStatus?.({
+          title,
+          artist,
+          lyric,
+          nextLyric,
+          caption,
+          playing,
+          coverBase64,
+          coverSvg,
+          coverUrl,
+        })
       }
     } catch {
       const trimmed = raw.trim()

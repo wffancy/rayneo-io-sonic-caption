@@ -4,7 +4,7 @@
   "name": "@string/app_name",
   "lang": "system",
   "icon": "res/app_icon.svg",
-  "permissions": ["microphone", "network"],
+  "permissions": ["microphone", "network", "clipboard"],
   "networkHosts": ["127.0.0.1"],
   "scenes": {
     "glasses": "always",

@@ -20,6 +20,8 @@ export interface NowPlayingStatus {
   title?: string
   artist?: string
   playing?: boolean
+  lyric?: string
+  nextLyric?: string
   caption?: string
   /** Base64-encoded PNG/JPEG album art bytes pushed over WSS */
   coverBase64?: string

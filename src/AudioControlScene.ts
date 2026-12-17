@@ -6,6 +6,7 @@ import {
   Space,
   Text,
   UIScene,
+  clipboard,
   imageLoader,
   logger,
   state,
@@ -13,22 +14,27 @@ import {
   type Size,
   type UI,
 } from 'rapp'
-import { ACTION_LABELS, PhoneMediaBridge } from './mediaBridge'
+import { ACTION_LABELS, PhoneMediaBridge, parseBridgePairing } from './mediaBridge'
 import type { BridgeConnectionState, MediaAction, NowPlayingStatus, VoiceSnapshot } from './types'
 import { VoiceCommandController } from './voiceCommand'
 
 const COLORS = {
   background: 0x060d0b,
-  surface: 0x0e1e19,
-  coverBg: 0x152e26,
-  text: 0xf4fff9,
-  muted: 0x9cc4b4,
-  btnNormal: 0x152c25,
-  btnFocused: 0x2a7a5f,
-  btnPrimaryNormal: 0x1e4739,
-  btnPrimaryFocused: 0x359c78,
-  btnVoiceNormal: 0x182b3b,
-  btnVoiceFocused: 0x2b6594,
+  stageBg: 0x0c1a16,
+  barBg: 0x0f221d,
+  coverBg: 0x163128,
+  lyricPrimary: 0xf4fff9,
+  lyricNext: 0x74a392,
+  titleText: 0xeafbf2,
+  artistText: 0x8fb5a6,
+  btnNormal: 0x163028,
+  btnFocused: 0x2b8264,
+  btnPrimaryNormal: 0x1f4d3d,
+  btnPrimaryFocused: 0x35a37d,
+  btnVoiceNormal: 0x192d3e,
+  btnVoiceFocused: 0x2c6999,
+  btnLinkNormal: 0x122620,
+  btnLinkFocused: 0x2b8264,
 }
 
 const DEFAULT_COVER_RES = '@icons/cover_default.svg'
@@ -40,23 +46,27 @@ export class AudioControlScene extends UIScene {
   // Responsive layout states (default RayNeo iO viewport: 540x220)
   private readonly width = state(540)
   private readonly height = state(220)
-  private readonly contentWidth = state(512)
-  private readonly nowPlayingBoxHeight = state(112)
-  private readonly metaColumnWidth = state(382)
-  private readonly metaTextWidth = state(348)
-  private readonly coverSize = state(82)
-  private readonly buttonWidth = state(68)
+  private readonly contentWidth = state(516)
+  private readonly stageHeight = state(132)
+  private readonly stageTextWidth = state(488)
+  private readonly barInnerWidth = state(500)
+  private readonly metaGroupWidth = state(226)
+  private readonly metaTextWidth = state(160)
 
-  // Minimal icon states, structured now-playing fields, and dynamic album cover
+  // Live UI states
   private readonly linkIcon = state('@icons/link_off.svg')
   private readonly playIcon = state('@icons/play.svg')
   private readonly voiceIcon = state('@icons/mic.svg')
+  private readonly primaryLyric = state('')
+  private readonly nextLyric = state('')
   private readonly trackTitle = state('')
   private readonly trackArtist = state('')
   private readonly coverRes = state(DEFAULT_COVER_RES)
 
   private isPlaying = false
   private busyAction = false
+  private lastKnownLyric = ''
+  private lastKnownNextLyric = ''
   private activeCoverTask: ImageLoadTask | null = null
   private lastCoverKey = ''
   private coverLoadSeq = 0
@@ -67,9 +77,9 @@ export class AudioControlScene extends UIScene {
       onStatus: status => this.applyNowPlaying(status),
       onConnectionChange: (connState, detail) => {
         this.updateBridgeState(connState)
-        if (connState === 'disconnected' && !this.trackTitle.get() && detail) {
-          this.trackTitle.set(detail === 'PERMISSION_DENIED' ? '请在手机允许连接' : '桥接未连接')
-          this.trackArtist.set('')
+        if (connState === 'disconnected' && !this.primaryLyric.get() && !this.trackTitle.get() && detail) {
+          this.primaryLyric.set(detail === 'PERMISSION_DENIED' ? '请在手机允许连接' : '桥接未连接')
+          this.nextLyric.set('')
         }
       },
     })
@@ -92,138 +102,154 @@ export class AudioControlScene extends UIScene {
 
   protected override onResize(size: Size): void {
     super.onResize(size)
-    const w = Math.max(320, size.width)
-    const h = Math.max(160, size.height)
-    const pad = 14
-    const innerW = Math.max(280, w - pad * 2)
-    const innerH = Math.max(132, h - pad * 2)
-    // Reserve: 20 (top bar) + 8 (gap) + 12 (gap) + 40 (compact icon dock) = 80px
-    const boxH = Math.max(76, innerH - 80)
-    const cardInnerW = Math.max(240, innerW - 32)
-    const coverDim = Math.min(84, Math.max(56, boxH - 28))
-    const leftW = Math.max(160, cardInnerW - coverDim - 14)
-    const btnW = Math.min(72, Math.max(52, Math.floor((innerW - 14 * 3) / 4)))
+    const w = Math.max(360, size.width)
+    const h = Math.max(168, size.height)
+    const pad = 12
+    const innerW = Math.max(336, w - pad * 2)
+    const innerH = Math.max(144, h - pad * 2)
+    // Reserve: 10px gap + 54px bottom mini player bar = 64px
+    const stageH = Math.max(80, innerH - 64)
+    const barInnerW = Math.max(320, innerW - 16)
+    // Right controls dock fixed at 256px + 12px gap = 268px
+    const leftGroupW = Math.max(110, barInnerW - 268)
 
     this.width.set(w)
     this.height.set(h)
     this.contentWidth.set(innerW)
-    this.nowPlayingBoxHeight.set(boxH)
-    this.coverSize.set(coverDim)
-    this.metaColumnWidth.set(leftW)
-    // 22px icon slot + 12px gap = 34px
-    this.metaTextWidth.set(Math.max(120, leftW - 34))
-    this.buttonWidth.set(btnW)
+    this.stageHeight.set(stageH)
+    this.stageTextWidth.set(Math.max(280, innerW - 28))
+    this.barInnerWidth.set(barInnerW)
+    this.metaGroupWidth.set(leftGroupW)
+    // 38px cover + 10px gap + 14px icon + 5px gap = 67px
+    this.metaTextWidth.set(Math.max(60, leftGroupW - 67))
   }
 
   protected override buildContent(): UI {
     this.setFocusWrapEnabled(true)
 
     return Column({}, [
-      // Minimal icon-only top status bar
-      Row({ align: 'center', justify: 'between' }, [
-        Image({ res: '@icons/wave.svg' }).style({ width: 16, height: 16 }),
-        Image({ res: this.linkIcon }).style({ width: 16, height: 16 }),
-      ]).style({ width: this.contentWidth, height: 20 }),
-
-      Space(8),
-
-      // Primary now-playing card: left song+artist metadata, right album cover art
-      Row({ align: 'center', justify: 'between' }, [
-        Column({ justify: 'center' }, [
-          Row({ align: 'center' }, [
-            Column({ align: 'center', justify: 'center' }, [
-              Image({ res: '@icons/music.svg' }).style({ width: 20, height: 20 }),
-            ]).style({ width: 22, height: 28 }),
-            Space(12),
-            Text({ maxLines: 1, gravity: 'centerStart', str: this.trackTitle }).style({
-              width: this.metaTextWidth,
-              height: 32,
-              fontSize: 22,
-              textColor: COLORS.text,
-            }),
-          ]).style({ width: this.metaColumnWidth, height: 32 }),
-
-          Space(10),
-
-          Row({ align: 'center' }, [
-            Column({ align: 'center', justify: 'center' }, [
-              Image({ res: '@icons/artist.svg' }).style({ width: 16, height: 16 }),
-            ]).style({ width: 22, height: 22 }),
-            Space(12),
-            Text({ maxLines: 1, gravity: 'centerStart', str: this.trackArtist }).style({
-              width: this.metaTextWidth,
-              height: 22,
-              fontSize: 15,
-              textColor: COLORS.muted,
-            }),
-          ]).style({ width: this.metaColumnWidth, height: 22 }),
-        ]).style({ width: this.metaColumnWidth, height: this.coverSize }),
-
-        Space(14),
-
-        Column({ align: 'center', justify: 'center' }, [
-          Image({ res: this.coverRes }).style({
-            width: this.coverSize,
-            height: this.coverSize,
-            borderRadius: 12,
-          }),
-        ]).style({
-          width: this.coverSize,
-          height: this.coverSize,
-          background: COLORS.coverBg,
-          borderRadius: 12,
+      // Top panoramic dual-line lyric / live caption stage
+      Column({ align: 'center', justify: 'center' }, [
+        Text({ maxLines: 2, gravity: 'center', str: this.primaryLyric }).style({
+          width: this.stageTextWidth,
+          height: 60,
+          fontSize: 22,
+          textColor: COLORS.lyricPrimary,
+        }),
+        Space(6),
+        Text({ maxLines: 1, gravity: 'center', str: this.nextLyric }).style({
+          width: this.stageTextWidth,
+          height: 24,
+          fontSize: 14,
+          textColor: COLORS.lyricNext,
         }),
       ]).style({
         width: this.contentWidth,
-        height: this.nowPlayingBoxHeight,
-        padding: 16,
-        background: COLORS.surface,
+        height: this.stageHeight,
+        padding: 14,
+        background: COLORS.stageBg,
         borderRadius: 16,
       }),
 
-      Space(12),
+      Space(10),
 
-      // Compact, centered pure-icon knob control dock
-      Row({ align: 'center', justify: 'center' }, [
-        this.iconButton('@icons/prev.svg', COLORS.btnNormal, COLORS.btnFocused, () => {
-          void this.executeMediaAction('previous')
-        }),
-        Space(14),
-        this.iconButton(this.playIcon, COLORS.btnPrimaryNormal, COLORS.btnPrimaryFocused, () => {
-          void this.executeMediaAction('toggle')
-        }),
-        Space(14),
-        this.iconButton('@icons/next.svg', COLORS.btnNormal, COLORS.btnFocused, () => {
-          void this.executeMediaAction('next')
-        }),
-        Space(14),
-        this.iconButton(this.voiceIcon, COLORS.btnVoiceNormal, COLORS.btnVoiceFocused, () => {
-          void this.voice.toggleListening()
-        }),
-      ]).style({ width: this.contentWidth, height: 40 }),
+      // Bottom full-width mini player & knob control bar
+      Row({ align: 'center', justify: 'between' }, [
+        // Left: mini album cover + compact title & artist
+        Row({ align: 'center' }, [
+          Column({ align: 'center', justify: 'center' }, [
+            Image({ res: this.coverRes }).style({
+              width: 38,
+              height: 38,
+              borderRadius: 8,
+            }),
+          ]).style({
+            width: 38,
+            height: 38,
+            background: COLORS.coverBg,
+            borderRadius: 8,
+          }),
+          Space(10),
+          Column({ justify: 'center' }, [
+            Row({ align: 'center' }, [
+              Image({ res: '@icons/music.svg' }).style({ width: 13, height: 13 }),
+              Space(5),
+              Text({ maxLines: 1, gravity: 'centerStart', str: this.trackTitle }).style({
+                width: this.metaTextWidth,
+                height: 20,
+                fontSize: 14,
+                textColor: COLORS.titleText,
+              }),
+            ]).style({ height: 20 }),
+            Row({ align: 'center' }, [
+              Image({ res: '@icons/artist.svg' }).style({ width: 11, height: 11 }),
+              Space(6),
+              Text({ maxLines: 1, gravity: 'centerStart', str: this.trackArtist }).style({
+                width: this.metaTextWidth,
+                height: 16,
+                fontSize: 11,
+                textColor: COLORS.artistText,
+              }),
+            ]).style({ height: 16 }),
+          ]).style({ height: 38 }),
+        ]).style({ width: this.metaGroupWidth, height: 38 }),
+
+        Space(12),
+
+        // Right: 5 compact pure-icon knob buttons (prev, play/pause, next, voice, link/pair)
+        Row({ align: 'center', justify: 'end' }, [
+          this.iconButton('@icons/prev.svg', 46, 16, COLORS.btnNormal, COLORS.btnFocused, () => {
+            void this.executeMediaAction('previous')
+          }),
+          Space(7),
+          this.iconButton(this.playIcon, 52, 16, COLORS.btnPrimaryNormal, COLORS.btnPrimaryFocused, () => {
+            void this.executeMediaAction('toggle')
+          }),
+          Space(7),
+          this.iconButton('@icons/next.svg', 46, 16, COLORS.btnNormal, COLORS.btnFocused, () => {
+            void this.executeMediaAction('next')
+          }),
+          Space(7),
+          this.iconButton(this.voiceIcon, 46, 16, COLORS.btnVoiceNormal, COLORS.btnVoiceFocused, () => {
+            void this.voice.toggleListening()
+          }),
+          Space(7),
+          this.iconButton(this.linkIcon, 38, 15, COLORS.btnLinkNormal, COLORS.btnLinkFocused, () => {
+            void this.pairOrReconnect()
+          }),
+        ]).style({ width: 256, height: 38 }),
+      ]).style({
+        width: this.contentWidth,
+        height: 54,
+        padding: 8,
+        background: COLORS.barBg,
+        borderRadius: 14,
+      }),
     ]).style({
       width: this.width,
       height: this.height,
-      padding: 14,
+      padding: 12,
       background: COLORS.background,
     })
   }
 
   private iconButton(
     res: string | typeof this.playIcon,
+    btnWidth: number,
+    iconSize: number,
     normalBg: number,
     focusedBg: number,
     onClick: () => void,
   ): UI {
     return Column({ align: 'center', justify: 'center' }, [
-      Image({ res }).style({ width: 18, height: 18 }),
+      Image({ res }).style({ width: iconSize, height: iconSize }),
     ])
       .style({
-        width: this.buttonWidth,
-        height: 38,
+        width: btnWidth,
+        height: 34,
         focusable: true,
         background: { normal: normalBg, focused: focusedBg },
-        borderRadius: 12,
+        borderRadius: 10,
       })
       .onClick(onClick)
   }
@@ -233,23 +259,65 @@ export class AudioControlScene extends UIScene {
     await this.bridge.connect()
   }
 
+  private async pairOrReconnect(): Promise<void> {
+    try {
+      const clip = await clipboard.read()
+      const parsed = parseBridgePairing(clip)
+      if (parsed) {
+        await this.bridge.saveConfig(parsed.wsUrl, parsed.certificateSha256)
+        this.primaryLyric.set('正在配对手机桥接...')
+        this.nextLyric.set('')
+      }
+    } catch (err) {
+      void logger.warn(`[AudioControl] Clipboard read skipped: ${String(err)}`)
+    }
+    const ok = await this.bridge.connect()
+    if (ok) {
+      await this.bridge.requestStatus()
+    }
+  }
+
   private applyNowPlaying(status: NowPlayingStatus): void {
+    this.updateBridgeState('connected')
+
     if (typeof status.playing === 'boolean') {
       this.isPlaying = status.playing
       this.playIcon.set(this.isPlaying ? '@icons/pause.svg' : '@icons/play.svg')
     }
-    if (status.caption) {
-      this.trackTitle.set(status.caption)
-      if (status.title || status.artist) {
-        this.trackArtist.set([status.title, status.artist].filter(Boolean).join(' · '))
+    if (status.title !== undefined) {
+      this.trackTitle.set(status.title)
+    }
+    if (status.artist !== undefined) {
+      this.trackArtist.set(status.artist)
+    }
+
+    if (status.caption !== undefined) {
+      this.lastKnownLyric = status.caption
+      this.primaryLyric.set(status.caption)
+      if (status.nextLyric !== undefined) {
+        this.lastKnownNextLyric = status.nextLyric
+        this.nextLyric.set(status.nextLyric)
       }
-    } else {
-      if (status.title !== undefined) {
-        this.trackTitle.set(status.title)
+    } else if (status.lyric !== undefined || status.nextLyric !== undefined) {
+      const mainLine = status.lyric ?? this.lastKnownLyric
+      const upcomingLine = status.nextLyric ?? ''
+      this.lastKnownLyric = mainLine
+      this.lastKnownNextLyric = upcomingLine
+
+      if (mainLine) {
+        this.primaryLyric.set(mainLine)
+        this.nextLyric.set(upcomingLine)
+      } else if (upcomingLine) {
+        // Intro before first lyric line: show upcoming line gently
+        this.primaryLyric.set(this.trackTitle.get() || upcomingLine)
+        this.nextLyric.set(this.trackTitle.get() ? upcomingLine : '')
+      } else if (this.trackTitle.get()) {
+        this.primaryLyric.set(this.trackTitle.get())
+        this.nextLyric.set(this.trackArtist.get())
       }
-      if (status.artist !== undefined) {
-        this.trackArtist.set(status.artist)
-      }
+    } else if (!this.lastKnownLyric && this.trackTitle.get()) {
+      this.primaryLyric.set(this.trackTitle.get())
+      this.nextLyric.set(this.trackArtist.get())
     }
 
     if (status.coverBase64 || status.coverSvg || status.coverUrl) {
@@ -325,13 +393,13 @@ export class AudioControlScene extends UIScene {
       if (result.ok) {
         this.updateBridgeState('connected')
         this.applyOptimisticPlayState(action)
-        if (!this.trackTitle.get()) {
-          this.trackTitle.set(voiceText || ACTION_LABELS[action])
+        if (!this.primaryLyric.get()) {
+          this.primaryLyric.set(voiceText || ACTION_LABELS[action])
         }
       } else {
         this.updateBridgeState('disconnected')
-        this.trackTitle.set(result.message)
-        this.trackArtist.set('')
+        this.primaryLyric.set(result.message)
+        this.nextLyric.set('')
       }
       void logger.info(`[AudioControl] action=${action} ok=${result.ok}`)
     } finally {
@@ -353,17 +421,21 @@ export class AudioControlScene extends UIScene {
   private handleVoiceUpdate(snapshot: VoiceSnapshot): void {
     if (snapshot.phase === 'starting' || snapshot.phase === 'listening' || snapshot.phase === 'processing') {
       this.voiceIcon.set('@icons/mic_active.svg')
-      this.trackTitle.set(snapshot.transcript || '…')
+      this.primaryLyric.set(snapshot.transcript || '…')
+      this.nextLyric.set('')
       return
     }
 
     this.voiceIcon.set('@icons/mic.svg')
     if (snapshot.transcript) {
-      this.trackTitle.set(snapshot.transcript)
+      this.primaryLyric.set(snapshot.transcript)
     } else if (snapshot.phase === 'unavailable') {
-      this.trackTitle.set('未配置语音')
+      this.primaryLyric.set('未配置语音')
     } else if (snapshot.phase === 'error') {
-      this.trackTitle.set('语音不可用')
+      this.primaryLyric.set('语音不可用')
+    } else if (this.lastKnownLyric) {
+      this.primaryLyric.set(this.lastKnownLyric)
+      this.nextLyric.set(this.lastKnownNextLyric)
     }
   }
 }
