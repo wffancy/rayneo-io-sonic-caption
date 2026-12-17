@@ -43,15 +43,41 @@ npm run dev -- --no-simulator
 
 随后在手机 **DevTool → 工程热更新** 中扫描终端/配对页面的二维码（或粘贴配对文本）即可开启保存自动热更新。
 
+## 媒体桥接协议（WSS 实时双向推送）
+
+由于雷鸟 iO `rapp` SDK 生产 Host 仅放行 `https:443`，而 `WebSocketClient` 支持通过 **自签名 TLS 证书 SHA-256 指纹** 授权直连局域网 / 本机 `wss://` 端点，本应用采用 WSS 长连接与手机/PC 媒体桥接端双向同步状态与专辑封面：
+
+- **眼镜 → 桥接端（控制指令）**：
+  - `{"type": "action", "action": "play" | "pause" | "toggle" | "next" | "previous"}`
+  - `{"type": "status"}`
+- **桥接端 → 眼镜（实时推送）**：
+  - `{"type": "status", "title": "歌名", "artist": "歌手", "playing": true, "coverBase64"?: "...", "coverSvg"?: "...", "caption"?: "..."}`
+
+### 本地 WSS Mock 桥接快速联调
+
+```bash
+# 启动带自签名证书与 4 首演示曲目/封面的本地 WSS Mock 服务（端口 8765）
+npm run mock:bridge
+```
+
 ## 项目结构
 
 ```text
 .
-├── manifest.json         # rapp 应用元信息（包名、版本、图标等）
-├── package.json          # 依赖与构建脚本
-├── tsconfig.json         # TypeScript 编译配置
-├── res/                  # 图标、图片与多语言字符串资源
-└── src/                  # 应用入口与眼镜端场景代码
+├── manifest.json             # rapp 应用元信息、权限与 networkHosts 白名单
+├── package.json              # 依赖与构建/联调脚本
+├── tsconfig.json             # TypeScript 编译配置
+├── res/
+│   ├── icons/                # 极简 AR 矢量 SVG 图标（控音、语音、歌名/歌手、默认封面）
+│   └── strings/              # 多语言文案
+├── scripts/
+│   └── mock-media-bridge.mjs # 本地 WSS 媒体桥接 Mock 服务（含演示封面）
+└── src/
+    ├── main.ts               # 应用入口（运行眼镜端 AudioControlScene）
+    ├── AudioControlScene.ts  # 眼镜端纯图标控音 + 曲目/封面卡片 + 语音控制界面
+    ├── mediaBridge.ts        # WSS 媒体桥接客户端（支持证书指纹授权与实时推送）
+    ├── voiceCommand.ts       # 语音识别控制器与中英文指令解析
+    └── types.ts              # 公共类型定义
 ```
 
 ## License

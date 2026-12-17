@@ -3,5 +3,11 @@
   "version": "0.1.0+1",
   "name": "@string/app_name",
   "lang": "system",
-  "icon": "res/app_icon.svg"
+  "icon": "res/app_icon.svg",
+  "permissions": ["microphone", "network"],
+  "networkHosts": ["127.0.0.1"],
+  "scenes": {
+    "glasses": "always",
+    "phone": "dpad"
+  }
 }

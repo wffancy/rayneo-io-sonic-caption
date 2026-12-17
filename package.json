@@ -10,7 +10,8 @@
     "check": "rapp check",
     "build": "rapp build",
     "build:release": "rapp build --mode release",
-    "dev": "rapp dev"
+    "dev": "rapp dev",
+    "mock:bridge": "node scripts/mock-media-bridge.mjs"
   },
   "devDependencies": {
     "@rayneo/rapp-pack": "latest"

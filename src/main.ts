@@ -1,6 +1,6 @@
-import { appContext } from "rapp";
-import { ContactCardScene } from "./ContactCardScene";
+import { appContext } from 'rapp'
+import { AudioControlScene } from './AudioControlScene'
 
-export function main(argv: string[]) {
-    return appContext.runScene(ContactCardScene)
+export function main(_argv: string[]) {
+  return appContext.runScene(AudioControlScene, { on: 'glasses' })
 }
